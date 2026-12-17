@@ -39,7 +39,7 @@
         auto: [{ within: 'errandChoices', sel: '.robot-choice', unless: function (b) { return b.getAttribute('data-key') === 'free'; } }],
         ready: function () { return onKey('#errandChoices .robot-choice.on') !== 'free' || !!val('errandFree'); },
         chip: function () { return onKey('#errandChoices .robot-choice.on') === 'free' ? { v: val('errandFree'), user: true } : { v: txt('#errandChoices .robot-choice.on b') }; } },
-      { k: 'errand.step2', show: ['errandGo', 'errandNote', 'errandResult'] }
+      { k: 'errand.step2', show: ['errandGo', 'errandHold', 'errandNote', 'errandResult'] }
     ] },
     job: { steps: [
       { k: 'robot.pickLbl', show: ['robotChoices', 'robotFree'],
@@ -64,6 +64,7 @@
         chip: function () { return { v: txt('#fbPicked .fb-name'), foreign: true }; } },
       { k: 'fb.starsLbl', show: ['fbPicked', 'fbStarsRow'],
         auto: [{ within: 'fbStars', sel: 'button' }],
+        ready: function () { return stars() > 0; },
         chip: function () { var n = stars(); return { v: '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n) }; } },
       { k: 'fb.step3', show: ['fbGo', 'fbNote', 'fbDone'] }
     ] },

@@ -87,7 +87,7 @@
          ・名前の読めるものが少なければ、次のページを自動で読む（最大5ページ）。何件見たかを出す
          ・読めた一覧はこのブラウザに30分覚えておく（次に開いたときはすぐ出る）
          ・番号（agentId）を入れて選ぶこともできる（Base から直接読む） */
-  var agents = [], next = null, picked = null, stars = 4, busy = false;
+  var agents = [], next = null, picked = null, stars = 0, busy = false;   // ★ 2026-12-17 星は未選択から（Astra のレビュー・優先度A。前は ★4 が最初から選ばれていた）
   var load = { busy: false, err: null, seen: 0, gen: 0 };
   var CACHE = 'aq.cache.fbAgents', CACHE_MS = 30 * 60 * 1000, PAGE_MS = 15000, WANT = 8;
   function fetchT(url, ms, opt) {
@@ -380,7 +380,7 @@
   }
 
   function pick(a) {
-    picked = a; renderList();
+    picked = a; stars = 0; renderList();   // 相手を選び直したら、★も選び直す
     var box = $('fbPicked'); if (!box) return;
     box.hidden = false; box.innerHTML = '';
     box.appendChild(mk('b', 'fb-name', '#' + a.id + ' ' + a.name));
@@ -396,14 +396,14 @@
       rep.textContent = s ? t('fb.rep', { n: s.n, avg: s.avg.toFixed(0) }) : t('fb.repNone');
     }, function () { rep.textContent = t('fb.repFail'); });
     renderStars();
-    if ($('fbGo')) $('fbGo').disabled = busy || !picked;
   }
 
   function renderStars() {
     Array.prototype.forEach.call(document.querySelectorAll('#fbStars button'), function (b) {
       var n = Number(b.getAttribute('data-n')); b.classList.toggle('on', n <= stars); b.setAttribute('aria-pressed', n === stars ? 'true' : 'false');
     });
-    if ($('fbValue')) $('fbValue').textContent = t('fb.value', { v: stars * 20 });
+    if ($('fbValue')) $('fbValue').textContent = stars ? t('fb.value', { v: stars * 20 }) : t('fb.pickStar');
+    if ($('fbGo')) $('fbGo').disabled = busy || !picked || !stars;   // 相手と★の両方を選ぶまで押せない
   }
 
   function renderMine() {
@@ -418,7 +418,7 @@
   function loadGiven() { try { return JSON.parse(localStorage.getItem(GIVEN_STORE) || '[]') || []; } catch (e) { return []; } }
 
   function give() {
-    var d = mine(); if (!d || !picked || busy) return;
+    var d = mine(); if (!d || !picked || !stars || busy) return;
     var w = W(), target = picked, acc = null, hash = null, value = stars * 20, tStart = Date.now(), nStars = stars;
     busy = true; if ($('fbGo')) $('fbGo').disabled = true;
     status('errand.connecting');
@@ -468,7 +468,7 @@
       else if (e && e.aq === 'confirm.cancelled') status('confirm.cancelled');
       else if (e && /Self-feedback/i.test(errMsg(e))) status('fb.self', null, 'bad');
       else status((e && e.aq) || 'errand.failed', (e && e.vars) || { msg: errMsg(e), tx: hash ? short(hash) : '' }, 'bad');
-    }).then(function () { busy = false; if ($('fbGo')) $('fbGo').disabled = !picked; });
+    }).then(function () { busy = false; renderStars(); });
   }
 
   function open() {

@@ -9,6 +9,8 @@
        （押さずに「やめる」を押したら、何も頼まずに止まる）
    使い方：
      AQ.confirm.ask({ after: 状態の文の要素, what: '何を頼むか', rows: [{ k, v, href }], ok: 'ボタンの文' })
+       ★ 2026-12-17 title・note を渡すと、上の見出しと下の注意書きをその文に替える
+       （掲示板に書き込む前の確認など、ウォレットを使わない確認にも使う）
        → 押したら resolve、やめたら reject（e.aq = 'confirm.cancelled'）
    作り話をしない：
      ・ここに出すのは、このあとウォレットに渡す中身そのもの（相手・金額・期限）だけ
@@ -37,8 +39,8 @@
     return new Promise(function (resolve, reject) {
       var box = mk('div', 'wallet-confirm');
       box.setAttribute('role', 'group');
-      box.setAttribute('aria-label', t('confirm.title'));
-      box.appendChild(mk('small', 'wallet-confirm-kicker', t('confirm.title')));
+      box.setAttribute('aria-label', o.title || t('confirm.title'));
+      box.appendChild(mk('small', 'wallet-confirm-kicker', o.title || t('confirm.title')));
       box.appendChild(mk('b', 'wallet-confirm-what', o.what));
       var dl = mk('dl', 'wallet-confirm-rows');
       (o.rows || []).forEach(function (r) {
@@ -50,7 +52,7 @@
         dl.appendChild(dd);
       });
       box.appendChild(dl);
-      box.appendChild(mk('small', 'wallet-confirm-note', t('confirm.note')));
+      box.appendChild(mk('small', 'wallet-confirm-note', o.note || t('confirm.note')));
       var row = mk('div', 'wallet-confirm-btns');
       var ok = mk('button', 'go wallet-confirm-ok', o.ok || t('confirm.ok')); ok.type = 'button';
       var no = mk('button', 'wallet-confirm-no', t('confirm.cancel')); no.type = 'button';

@@ -676,6 +676,9 @@
     /* ★ 2026-11-02 安全についてのページへのリンク（はじめの画面とページの下） */
     if ($('startSafety')) $('startSafety').textContent = t('start.safety');
     if ($('footSafety')) $('footSafety').textContent = t('foot.safety');
+    /* ★ 2026-12-17 アプリでいま使っている言語で開く（Astra のレビュー・優先度A）。
+       言語を一度も選んでいない人は aq.lang が無く、安全のページがブラウザの言語（英語など）で開いていた */
+    ['startSafety', 'footSafety'].forEach(function (id) { if ($(id)) $(id).setAttribute('href', 'safety.html?lang=' + (AQ.i18n.lang === 'en' ? 'en' : 'ja')); });
     if ($('footGithub')) $('footGithub').textContent = t('foot.github');
     $('startQuestTitle').textContent = t('start.questTitle');
     var ag = $('startQuestAgent');
