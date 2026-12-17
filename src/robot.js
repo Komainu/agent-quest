@@ -223,14 +223,43 @@
     }).then(function () { ui.busy = false; sync(); });
   }
 
+  /* ★ 2026-12-17 あいさつの前に、掲示板で公開される中身を見せる（Astra のレビュー・優先度A）。
+     最初の書き込みでは名刺（DID ノート）も書く。名刺には名前・登録番号・持ち主の財布アドレスが全部入るので、
+     押す前にそれを見せて、「やめる」なら何も書き込まない */
+  function previewHello(d, text) {
+    var mb = '';
+    try { mb = localStorage.getItem('aq.myAgent.mailbox') || ''; } catch (e) {}
+    var rows = [
+      { k: t('pub.name'), v: String(d.name || '') },
+      { k: t('pub.number'), v: '#' + d.agentId },
+      { k: t('pub.owner'), v: String(d.owner || '') },
+      { k: t('pub.room'), v: 'lobby' },
+      { k: t('pub.text'), v: text }
+    ];
+    if (!ui.carded) {
+      rows.push({ k: t('pub.card'), v: t('pub.cardV') });
+      if (mb) rows.push({ k: t('pub.mailbox'), v: mb });
+    }
+    return AQ.confirm.ask({
+      after: $('robotStatus'),
+      title: t('pub.title'),
+      note: t('pub.note'),
+      what: t('pub.what'),
+      rows: rows,
+      ok: t('pub.ok')
+    });
+  }
   function hello() {
-    var d = agent(); if (!d) return;
+    var d = agent(); if (!d || ui.busy) return;
     var owner = String(d.owner || ''); owner = owner.slice(0, 6) + '…' + owner.slice(-4);
     var text = 'hello from ' + d.name + ' (ERC-8004 agent #' + d.agentId + ' on Base, owner ' + owner + ') - born in Agent Quest';
-    run('lobby', text, function (res) {
-      res.watch = { agent: res.did };
-      status('robot.helloDone', { seq: res.seq }, 'good');
-    });
+    status('pub.look');
+    previewHello(d, text).then(function () {
+      run('lobby', text, function (res) {
+        res.watch = { agent: res.did };
+        status('robot.helloDone', { seq: res.seq }, 'good');
+      });
+    }, function () { status('pub.cancelled'); });
   }
 
   var choice = PRESETS[0].key;   // いま選んでいる頼みごと（'free' = 自分で書く）

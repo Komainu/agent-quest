@@ -139,6 +139,7 @@
   function setBusy(b) {
     busy = b;
     Array.prototype.forEach.call(document.querySelectorAll('#robotErrand button, #robotCard button'), function (x) { x.disabled = b; });
+    if (!b && hold && $('errandGo')) $('errandGo').disabled = true;   // 前の許可を確かめているあいだは、買うボタンだけ戻さない
   }
 
   /* 財布につないで、Base に切り替え、その財布がロボットの持ち主（＝登録した財布）かを確かめる */
@@ -340,9 +341,66 @@
     return ev;
   }
 
+
+  /* ★ 2026-12-17 二重払いを防ぐ（Astra のレビュー・優先度A）。
+     署名した支払いの許可（EIP-3009）は、期限（validBefore）までずっと有効。お店や立会人の返事が遅れて
+     「載っていない」と見えても、あとから最初の許可で決済されることがある。そのあいだにもう一度署名すると、
+     2回払いになりうる。そこで、署名のあとに品物が届かなかったら、その許可の期限が過ぎて、しかも
+     Base の記録に使われた跡がないと確かめられるまで、「買う」ボタンを押せないようにする。
+     ページを開き直しても続くよう、待っている許可（nonce と期限）を localStorage に残す */
+  var HOLD_KEY = 'aq.errand.hold';
+  var HOLD_MARGIN = 15000;    // 期限のあと、チェーンの時刻のずれを見込んで少し待つ
+  var HOLD_GAP = 5000;        // Base の記録を確かめる間隔
+  var hold = null, holdT = null, holdDrawT = null;
+  function holdLoad() { try { var h = JSON.parse(localStorage.getItem(HOLD_KEY) || 'null'); return h && h.nonce && h.acc && h.until ? h : null; } catch (e) { return null; } }
+  function holdSave(h) { try { if (h) localStorage.setItem(HOLD_KEY, JSON.stringify(h)); else localStorage.removeItem(HOLD_KEY); } catch (e) {} }
+  /* この許可が使われたか。つないでいる財布の窓口 → だめなら公式の窓口で読む（ページを開き直した直後は財布につながっていない） */
+  function authUsedAny(acc, nonce) {
+    var data = SEL_AUTH_STATE + n64(acc) + String(nonce).replace(/^0x/, '');
+    function viaPublic() { return publicRpc('eth_call', [{ to: USDC, data: data }, 'latest']); }
+    var w = W(), first = (w && w.provider && w.provider()) ? w.rpc('eth_call', [{ to: USDC, data: data }, 'latest']).catch(viaPublic) : viaPublic();
+    return first.then(function (r) { return !!r && r !== '0x' && BigInt(r) !== 0n; });
+  }
+  function holding() { return !!hold; }
+  function holdLock() {
+    var b = $('errandGo'); if (b && hold) b.disabled = true;
+    var el = $('errandHold');
+    if (!el) return;
+    if (!hold) { el.hidden = true; el.textContent = ''; return; }
+    var left = Math.max(0, Math.ceil((hold.until - Date.now()) / 1000));
+    el.hidden = false;
+    el.textContent = t('errand.hold') + (left > 0 ? t('errand.holdLeft', { sec: left }) : t('errand.holdEnd'));
+  }
+  function holdStop() { if (holdT) { clearTimeout(holdT); holdT = null; } if (holdDrawT) { clearInterval(holdDrawT); holdDrawT = null; } }
+  function holdEnd(key, vars, kind) {
+    var h = hold;
+    holdStop(); hold = null; holdSave(null); holdLock();
+    if (!busy) { var b = $('errandGo'); if (b) b.disabled = false; }
+    status(key, Object.assign({ price: h && h.price, shop: h && h.shop }, vars || {}), kind);
+  }
+  function holdPoll() {
+    if (!hold) return;
+    var h = hold, expired = Date.now() > h.until + HOLD_MARGIN;
+    authUsedAny(h.acc, h.nonce).then(function (used) {
+      if (hold !== h) return;
+      if (used) { holdEnd('errand.paidNoGoods', null, 'bad'); return; }
+      if (expired) { holdEnd('errand.holdClear', null); return; }   // 期限切れ、しかも記録に跡がない → もう払われない
+      holdT = setTimeout(holdPoll, HOLD_GAP);
+    }, function () {
+      if (hold !== h) return;
+      holdT = setTimeout(holdPoll, expired ? HOLD_GAP * 2 : HOLD_GAP);   // 確かめられないあいだは、ボタンを戻さない
+    });
+  }
+  function holdStart(h) {
+    holdStop(); hold = h; holdSave(h); holdLock();
+    holdDrawT = setInterval(holdLock, 1000);
+    holdT = setTimeout(holdPoll, HOLD_GAP);
+  }
+
   var last = null;
   function goErrand() {
     var d = mine(); if (!d || busy) return;
+    if (hold) { holdLock(); status('errand.hold'); return; }   // 前の許可の期限が切れるまでは、もう一度署名させない
     var S = shop(), sk = shopKey;
     var pick = S.choices.filter(function (e) { return e.key === choice; })[0];
     var q = pick ? pick.query : String(($('errandFree') && $('errandFree').value) || '').trim().slice(0, 80);
@@ -394,6 +452,7 @@
       var auth = { from: acc, to: req.payTo, value: String(req.amount), validAfter: '0', validBefore: String(validBefore), nonce: nonce };
       return W().rpc('eth_signTypedData_v4', [acc, JSON.stringify(typedData(req, acc, validBefore, nonce))]).then(function (sig) {
         x.tSent = Date.now();
+        x.signed = { acc: acc, nonce: nonce, until: validBefore * 1000, price: x.price, shop: hostOf(url), sk: sk };
         tick('errand.paying');
         return fetchT(url, TIMING.paid, { headers: { 'PAYMENT-SIGNATURE': paymentHeader(req, resource, auth, sig, exts) } }).catch(function (e) {
           if (!e || !e.net) throw e;
@@ -436,12 +495,17 @@
     }).catch(function (e) {
       if (e && e.code === 4001) status('errand.rejected', null, 'bad');
       else if (e && e.aq === 'confirm.cancelled') status('confirm.cancelled');
+      else if (x.signed && !(e && e.aq === 'errand.paidNoGoods')) {
+        /* 署名したのに品物が届かなかった。お金が動いたかが決まるのは許可の期限まで（上の hold） */
+        holdStart(x.signed);
+        status('errand.hold');
+      }
       else status((e && e.aq) || 'errand.failed', (e && e.vars) || { msg: errMsg(e) }, 'bad');
       /* ★ 2026-10-21 お店の側で止まったとき（利用者の要望）：クエストの窓では「完了にする」ボタンを出す。
          自分の操作（取り消し・USDC 不足・署名が遅い）で止まったときは出さない（やり直せるので） */
       var why = (e && e.code !== 4001) ? ((e && e.aq) || 'errand.failed') : null;
       if (why && SHOP_SIDE.indexOf(why) >= 0 && sk === 'news' && AQ.quest && AQ.quest.offerSkip) AQ.quest.offerSkip('news', why, { shop: hostOf(url) });
-    }).then(function () { setBusy(false); });
+    }).then(function () { setBusy(false); holdLock(); });
   }
   var SHOP_SIDE = ['errand.offList', 'errand.shopSlow', 'errand.shopDown', 'errand.not402', 'errand.refused', 'errand.notPaid', 'errand.paidNoGoods', 'errand.unknownPaid', 'errand.failed'];
   function hostOf(u) { try { return new URL(u).host; } catch (e) { return String(u); } }
@@ -710,6 +774,7 @@
     });
     renderCard();
     renderResult();
+    holdLock();
   }
 
   function init() {
@@ -747,9 +812,12 @@
     if ($('robotCardOpen')) $('robotCardOpen').addEventListener('click', function () { if (AQ.robot && AQ.robot.togglePanel) AQ.robot.togglePanel('robotCard', renderCard); });
     pickErrand(choice);
     relabel();
+    var h0 = holdLoad();
+    if (h0) holdStart(h0);   // ページを開き直す前に、期限の切れていない許可が残っていた
   }
 
   AQ.errand = { _timing: function (o) { for (var k in o) TIMING[k] = o[k]; },
+    holding: holding, _holdStart: holdStart, _holdPoll: holdPoll,
     init: init, relabel: relabel,
     /* 検査用 */
     _allow: ALLOW, _offList: offList,
